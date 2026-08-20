@@ -23,29 +23,36 @@ The `run_simul_ext` function in `simulation.py` runs a simulation experiment und
 
 The following example runs DeepSurv tuned by Bayesian Optimization (BO) using the IPA metric (see the paper) under a Weibull survival distribution with strong nonlinear signals. The experiment consists of 5 replications, meaning that the hyperparameter optimization procedure is performed 5 times.
 
+Weak 0.1 0.1 0.2 0.1 0.3
+Moderate 1 1 2 -1 0.5
+Strong 3 3 4 3 3
+
 ```python
 from simulation import *
 import pandas as pd
 
+# Signal Strengths; See Paper
+#signals = [0.1, 0.1, 0.2, 0.1, 0.3]  # Weak
+#signals = [1, 1, 2, -1, 0.5]  # Moderate
 signals = [3, 3, 4, 3, 3]  # Strong signal; see the paper
 
 bo_Deep_IPA = run_simul_ext(
     seed=1,
-    reps=5,
-    lambda_=1,
-    nu=1.5,
+    reps=5, # replications
+    lambda_=1, # scale parameter of a survival distribution
+    nu=1.5, # shape parameter of a survival distribution
     beta0=signals[0],
     beta1=signals[1],
     beta2=signals[2],
     beta3=signals[3],
     beta4=signals[4],
-    crate=0.2,
-    dist="weibull",
-    ratio=0.8,
-    val_type="holdout",
-    mtype="DeepSurv",
-    measure="IPA",
-    tune_type="BO"
+    crate=0.2, # Censoring Rate
+    dist="weibull", # or, gompertz, loglogis
+    ratio=0.8, # (Train,Val)/Test Split Ratio if holdout
+    val_type="holdout", #
+    mtype="DeepSurv", #or, RF (random survival forest), XG (XGboost)
+    measure="IPA", # or, C, AUC, BS
+    tune_type="BO" # or, Default, GS, RS, GA
 )
 
 hps = pd.DataFrame(bo_Deep_IPA['hyperparams'])  # Selected hyperparameters
