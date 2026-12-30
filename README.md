@@ -47,5 +47,3 @@ results = simulation_wrapper(
                 tune_type="BO"
             )
 ```
-lidation set used for hyperparameter optimization
-- external: performance on an independently generated external dataset
