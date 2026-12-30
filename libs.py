@@ -13,7 +13,7 @@ from pycox.models import CoxPH
 from sklearn.model_selection import KFold, train_test_split
 import torchtuples as tt
 import torch
-from __future__ import annotations
+#from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass

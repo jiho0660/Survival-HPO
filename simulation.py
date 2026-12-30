@@ -1,19 +1,21 @@
+from MLs import *
 from tuner import *
+import MLs, tuner
 from gen_data import *
 
 # Simulator for Checking the External Validity
-def run_simul_ext(
+def run_simul(
     *,
     reps: int,
     lambda_: float,
     nu: Optional[float] = None,
-    beta0: Optional[float] = None,
+    beta0: Optional[float] = 0.1,
     beta1: Optional[float] = None,
     beta2: Optional[float] = None,
     beta3: Optional[float] = None,
     beta4: Optional[float] = None,
     crate: float,
-    dist: str = "Weibull",
+    dist: str = "weibull",
     ratio: float = 0.8,
     kk: int = 5,
     val_type: str = "holdout",
@@ -25,14 +27,19 @@ def run_simul_ext(
 ) -> List[Dict[str, Any]]:
 
 
-    rng = np.random.default_rng(seed+3) #seed for train test split
+    rng = np.random.default_rng(seed+70000) #seed for train test split
     rng_int = np.random.default_rng(seed) #internal seed
-    rng_ext = np.random.default_rng(seed+10000) #external seed = internal seed + 10000
+    rng_ext = np.random.default_rng(seed+50000) #external seed
+    base_seed = 42 # seed for ML models and HPO algorithms
     results_val: List[Dict[str, Any]] = []
     results_int: List[Dict[str, Any]] = []
     results_ext: List[Dict[str, Any]] = []
     results_vec: List[Dict[str, Any]] = [] # Vector of Chosen Hyperparams
+    results_raw: List[Dict[str, Any]] = [] # raw HPO results
+    
     for rr in tqdm.tqdm(range(reps)):
+        MLs.MODEL_SEED = base_seed + rr
+        tuner.TUNER_SEED = base_seed + rr
         # --- Data generation of Internal Set
         dist = dist.lower()
         dd_int = sur_gen(
@@ -61,8 +68,6 @@ def run_simul_ext(
             dist=dist,
             rng=rng_ext,
         )
-        else:
-            raise ValueError("dist must be 'loglogis'")
 
         nrows = len(dd_int)
         train_idx = rng.choice(nrows, size=int(0.80 * nrows), replace=False)
@@ -71,42 +76,29 @@ def run_simul_ext(
         Train_dat = dd_int.loc[mask].reset_index(drop=True)
         Test_dat = dd_int.loc[~mask].reset_index(drop=True)
 
-
-        # --- HPO (timing measured in seconds)
-        def _timeit(fn):
-            t0 = time.perf_counter()
-            out = fn()
-            t1 = time.perf_counter()
-            return out, (t1 - t0)
-
         # Tuning Started
-        tun, time_tun = _timeit(
-            lambda: tune_int(dat=Train_dat, mtype=mtype, tune_type=tune_type, measure=measure, val_type=val_type, kk=kk, ratio=ratio)
-        )
+        tun_output = tune_int(dat=Train_dat, mtype=mtype, tune_type=tune_type,
+                                       measure=measure, val_type=val_type, kk=kk, ratio=ratio)
 
         # Extract the parameters from the tuner result
-        tun_params = tun["result"].copy()
-        val_score = tun["result"]["perf"]
-        if "perf" in tun_params:
-            del tun_params["perf"]
+        time_tun = tun_output["time_diff"]
+        best_params_and_perf = tun_output["result"]          # final chosen HPO
+        raw_hpo_result = tun_output["raw_result"]        # what HPO actually chose
+        val_score = tun_output["result"]["perf"]
+        tun_params = {k: v for k, v in tun_output["result"].items() if k != "perf"}
 
-        # Check Internal Validation
+        # Internal, External Validation
         model_int = fit(dat=Train_dat,mtype=mtype, **tun_params)["model"]
-        # Check External Validation
         model_ext = fit(dat=dd_int,mtype=mtype, **tun_params)["model"]
 
         #[test perf, time taken]
-        results_val.append(
-            {"Validation": val_score}
-            )
+        results_val.append({"Validation": val_score})
         results_int.append(
-            {"Internal": evall(model=model_int,train_dat=Train_dat,test_dat=Test_dat, measure=measure, mtype=mtype), "Time": time_tun}
-            )
+            {"Internal": evall(model=model_int,train_dat=Train_dat,test_dat=Test_dat, measure=measure, mtype=mtype),
+             "Time": time_tun})
         results_ext.append(
-            {"External": evall(model=model_ext,train_dat=dd_int,test_dat=dd_ext, measure=measure, mtype=mtype)}
-            )
-        results_vec.append(
-            tun_params
-        )
+            {"External": evall(model=model_ext,train_dat=dd_int,test_dat=dd_ext, measure=measure, mtype=mtype)})
+        results_vec.append(tun_params)
+        results_raw.append({**raw_hpo_result, "default_selected": tun_output["default_selected"]})
 
-    return dict(validation_score=results_val,internal=results_int,external=results_ext,hyperparams=results_vec)
+    return dict(validation_score=results_val,internal=results_int,external=results_ext,hyperparams=results_vec,raw=results_raw)

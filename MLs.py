@@ -1,9 +1,10 @@
 from libs import *
+MODEL_SEED = 42 # Global random seed for machine learning models
 
 # =========================
 # Linear Cox PH with Elastic Net
 # =========================
-def fit_Elastic(dat,l1_ratio=0.5, alpha=1):
+def fit_Elastic(dat,l1_ratio=0.5, alpha=0):
     y = np.array(list(zip(dat["event.ind"].astype(bool), dat["obs.time"])),
                  dtype=[("event", bool), ("time", float)])
     X = dat.drop(columns=["obs.time", "event.ind"]).values.astype("float32")
@@ -15,11 +16,13 @@ def fit_Elastic(dat,l1_ratio=0.5, alpha=1):
 # =========================
 # Random Survival Forest
 # =========================
-def fit_RF(dat, n_estimators=100, max_features=3, min_samples_leaf=1, random_state=42,n_jobs=7):
+def fit_RF(dat, n_estimators=100, max_features=3, min_samples_leaf=1,n_jobs=7):
     """
     Random Survival Forest (sksurv)
     dat: pandas DataFrame with 'obs.time', 'event.ind', covariates
     """
+    random_state = MODEL_SEED
+    
     # Format survival data
     y = np.array(list(zip(dat["event.ind"].astype(bool), dat["obs.time"])),
                  dtype=[("event", bool), ("time", float)])
@@ -32,21 +35,26 @@ def fit_RF(dat, n_estimators=100, max_features=3, min_samples_leaf=1, random_sta
     model.fit(X, y)
     return dict(model=model, max_features=model.max_features, min_samples_leaf=model.min_samples_leaf)
 
+# =========================
+# XGboost
+# =========================
 def fit_XG(dat, max_depth=6, min_child_weight=1, lr=0.3, gpu=False,
-           subsample=0.5, colsample_bytree=1, test_size=0.2, random_state=42):
+           subsample=0.5, colsample_bytree=1, test_size=0.2):
     """
     XGBoost Survival Cox with early stopping
     """
-    y = np.array(list(zip(dat["event.ind"].astype(bool), dat["obs.time"])),
-                 dtype=[("event", bool), ("time", float)])
+    random_state = MODEL_SEED
+    
+    time_ = dat["obs.time"].values.astype(float)
+    event = dat["event.ind"].values.astype(bool)
+    label = np.where(event, time_, -time_)      # censored -> negative
     X = dat.drop(columns=["obs.time", "event.ind"]).values.astype("float32")
 
-    # Train-validation split
-    X_train, X_val, y_train, y_val = train_test_split(X, y["time"], test_size=test_size, random_state=random_state)
-    dtrain = DMatrix(X_train, label=y_train)
-    dval = DMatrix(X_val, label=y_val)
+    idx = np.arange(len(dat))
+    tr, va = train_test_split(idx, test_size=test_size, random_state=MODEL_SEED)
+    dtrain = DMatrix(X[tr], label=label[tr])
+    dval = DMatrix(X[va], label=label[va])
 
-    use_gpu = gpu and torch.cuda.is_available()
     params = {
         'objective': 'survival:cox',
         'eval_metric': 'cox-nloglik',
@@ -56,16 +64,15 @@ def fit_XG(dat, max_depth=6, min_child_weight=1, lr=0.3, gpu=False,
         'tree_method': 'hist',
         'device': 'cpu',
         'subsample': subsample,
-        'colsample_bytree': colsample_bytree
+        'colsample_bytree': colsample_bytree,
+        'seed': random_state,
     }
-    #if use_gpu:
-        #params['gpu_id'] = 0
-
-    evals = [(dtrain, 'train'), (dval, 'val')]
     model = xgb_train(params, dtrain, num_boost_round=1000,
-                      evals=evals, early_stopping_rounds=50, verbose_eval=False)
+                      evals=[(dtrain, 'train'), (dval, 'val')],
+                      early_stopping_rounds=50, verbose_eval=False)
 
-    return dict(model=model, max_depth=max_depth, min_child_weight=min_child_weight, lr=lr)
+    return dict(model=model, max_depth=max_depth,
+                min_child_weight=min_child_weight, lr=lr)
 
 
 # =========================
@@ -76,6 +83,11 @@ def fit_DeepSurv(dat, lr=1e-3, l2=0.0, dropout=0.1, val_frac=0.2, num_nodes=32, 
     """
     DeepSurv via pycox
     """
+    torch.manual_seed(MODEL_SEED)
+    rng = np.random.default_rng(MODEL_SEED)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(MODEL_SEED)
+    
     device = "cuda" if gpu and torch.cuda.is_available() else "cpu"
 
     y = np.array(list(zip(dat["event.ind"].astype(bool), dat["obs.time"])),

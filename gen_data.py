@@ -16,20 +16,30 @@ def sur_gen(
     rng: np.random.Generator,
 ) -> pd.DataFrame:
     u = rng.random(nobs)
-    # covariates
+    # uniform covariates
     x1 = rng.random(nobs)
     x2 = rng.random(nobs)
-    x3 = rng.random(nobs)
-    x4 = rng.random(nobs)
-    x5 = rng.random(nobs)
+    # normal covariates with random correlation
+    rho = rng.uniform(0.3, 0.5)
+    meanvec = np.zeros(3)
+    covm = np.full((3, 3), rho)
+    np.fill_diagonal(covm, 1.0)
+    x3,x4,z5 = rng.multivariate_normal(meanvec, covm, nobs).T
+    # one binary covariate
+    x5 = (z5 > 0).astype(int)
 
     betas = [beta0, beta1, beta2, beta3, beta4]
     # highly non-linear predictor
     eta = betas[0] + betas[1] * np.sin(math.pi*x1 * x2) + betas[2]*((x3 - 0.5) ** 2) + betas[3] * x4 + betas[4] * x5
 
-    TT = (-np.log(u) / (lambda_ * np.exp(eta))) ** (1.0 / nu) if dist=="weibull"
-    TT = (1.0 / nu) * np.log(1 - (nu * np.log(u)) / (lambda_ * np.exp(eta))) if dist=="gompertz"
-    TT = ((1/u-1) ** (1.0 / nu)) * lambda_ * np.exp(eta) if dist== "loglogis"
+    if dist=="weibull":
+        TT = (-np.log(u) / (lambda_ * np.exp(eta))) ** (1.0 / nu)
+    elif dist=="gompertz":
+        TT = (1.0 / nu) * np.log(1 - (nu * np.log(u)) / (lambda_ * np.exp(eta))) 
+    elif dist== "loglogis":
+        TT = ((1/u-1) ** (1.0 / nu)) * lambda_ * np.exp(eta)
+    else:
+        raise ValueError("dist must be either weibull, gompertz or loglogis")
     event_time = TT
     
     #calibrating censoring rates
@@ -48,7 +58,6 @@ def sur_gen(
         if(abs(censoring_ratio-target_censor)<tol):
             booll = False
 
-    C = rng.exponential(1.0 / theta, size=nobs)
     obs_time = np.where(C < event_time, C, event_time)
     event_ind = (C >= event_time).astype(int)
 
